@@ -1,0 +1,631 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Sales Forecasting Dashboard</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+  :root {
+    --bg: #0f1117; --surface: #1a1d27; --surface2: #22263a; --border: #2e3252;
+    --accent: #6c63ff; --accent2: #00d4aa; --accent3: #ff6b6b; --accent4: #ffd166;
+    --text: #e8eaf6; --muted: #8b90b8; --up: #00d4aa; --down: #ff6b6b;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif; min-height: 100vh; }
+
+  header { background: var(--surface); border-bottom: 1px solid var(--border); padding: 18px 32px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+  .header-left h1 { font-size: 1.35rem; font-weight: 700; letter-spacing: -0.01em; }
+  .header-left h1 span { color: var(--accent); }
+  .header-left p { font-size: 0.8rem; color: var(--muted); margin-top: 2px; }
+  .header-controls { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+
+  select, button { background: var(--surface2); border: 1px solid var(--border); color: var(--text); padding: 7px 14px; border-radius: 8px; font-size: 0.82rem; cursor: pointer; transition: border-color 0.2s; }
+  select:hover, button:hover { border-color: var(--accent); }
+  button.active { background: var(--accent); border-color: var(--accent); }
+
+  .upload-btn { display: inline-flex; align-items: center; gap: 6px; background: var(--surface2); border: 1px solid var(--accent); color: var(--accent); padding: 7px 14px; border-radius: 8px; font-size: 0.82rem; cursor: pointer; transition: background 0.2s; }
+  .upload-btn:hover { background: rgba(108,99,255,0.15); }
+
+  #uploadStatus { margin: 0 32px 0; padding: 10px 18px; border-radius: 0 0 10px 10px; font-size: 0.8rem; display: flex; align-items: center; gap: 10px; }
+  #uploadStatus.success { background: rgba(0,212,170,0.1); border: 1px solid rgba(0,212,170,0.3); border-top: none; color: var(--up); }
+  #uploadStatus.error { background: rgba(255,107,107,0.1); border: 1px solid rgba(255,107,107,0.3); border-top: none; color: var(--down); }
+  #uploadStatus .status-close { margin-left: auto; cursor: pointer; opacity: 0.6; font-size: 1rem; }
+  #uploadStatus .status-close:hover { opacity: 1; }
+
+  .drop-overlay { display: none; position: fixed; inset: 0; background: rgba(108,99,255,0.15); border: 3px dashed var(--accent); z-index: 999; align-items: center; justify-content: center; flex-direction: column; gap: 12px; font-size: 1.2rem; color: var(--accent); pointer-events: none; }
+  .drop-overlay.active { display: flex; }
+  .drop-overlay span { font-size: 3rem; }
+
+  .main { padding: 28px 32px; max-width: 1400px; margin: 0 auto; }
+
+  .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; margin-bottom: 28px; }
+  .kpi-card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 20px; position: relative; overflow: hidden; transition: transform 0.2s, border-color 0.2s; }
+  .kpi-card:hover { transform: translateY(-2px); border-color: var(--accent); }
+  .kpi-card::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 3px; background: var(--card-color, var(--accent)); }
+  .kpi-label { font-size: 0.75rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+  .kpi-value { font-size: 1.75rem; font-weight: 700; margin: 6px 0 4px; letter-spacing: -0.02em; }
+  .kpi-change { font-size: 0.78rem; display: flex; align-items: center; gap: 4px; }
+  .kpi-change.up { color: var(--up); } .kpi-change.down { color: var(--down); }
+  .kpi-icon { position: absolute; right: 16px; top: 16px; font-size: 1.4rem; opacity: 0.4; }
+
+  .chart-grid { display: grid; grid-template-columns: 2fr 1fr; gap: 16px; margin-bottom: 16px; }
+  .chart-grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 16px; margin-bottom: 16px; }
+  @media (max-width: 900px) { .chart-grid, .chart-grid-3 { grid-template-columns: 1fr; } }
+
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 22px; }
+  .card-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; }
+  .card-title { font-size: 0.9rem; font-weight: 600; }
+  .card-subtitle { font-size: 0.72rem; color: var(--muted); margin-top: 2px; }
+
+  .legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 0.75rem; color: var(--muted); }
+  .legend-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; }
+  .legend-dash { display: inline-block; width: 14px; height: 2px; border-radius: 1px; margin-right: 5px; vertical-align: middle; }
+  canvas { display: block; width: 100% !important; }
+
+  .forecast-label { display: inline-flex; align-items: center; gap: 6px; background: rgba(108,99,255,0.12); border: 1px solid rgba(108,99,255,0.3); color: var(--accent); font-size: 0.72rem; padding: 3px 10px; border-radius: 20px; }
+
+  .data-table { width: 100%; border-collapse: collapse; font-size: 0.8rem; margin-top: 4px; }
+  .data-table th { text-align: left; padding: 8px 10px; color: var(--muted); font-weight: 500; border-bottom: 1px solid var(--border); font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.04em; }
+  .data-table td { padding: 9px 10px; border-bottom: 1px solid rgba(46,50,82,0.5); }
+  .data-table tr:last-child td { border-bottom: none; }
+  .data-table tr:hover td { background: var(--surface2); }
+
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 0.7rem; font-weight: 600; }
+  .badge-up { background: rgba(0,212,170,0.15); color: var(--up); }
+  .badge-down { background: rgba(255,107,107,0.15); color: var(--down); }
+
+  .bar-mini { display: flex; align-items: center; gap: 8px; }
+  .bar-mini-track { flex: 1; height: 5px; background: var(--surface2); border-radius: 3px; overflow: hidden; }
+  .bar-mini-fill { height: 100%; border-radius: 3px; }
+
+  /* ── AI Chat ── */
+  #chatBtn { position: fixed; bottom: 28px; right: 28px; width: 52px; height: 52px; border-radius: 50%; background: var(--accent); border: none; color: #fff; font-size: 1.4rem; cursor: pointer; box-shadow: 0 4px 20px rgba(108,99,255,0.5); display: flex; align-items: center; justify-content: center; transition: transform 0.2s, box-shadow 0.2s; z-index: 500; }
+  #chatBtn:hover { transform: scale(1.08); box-shadow: 0 6px 28px rgba(108,99,255,0.7); }
+
+  #chatPanel { position: fixed; bottom: 92px; right: 28px; width: 370px; max-height: 560px; background: var(--surface); border: 1px solid var(--border); border-radius: 16px; display: flex; flex-direction: column; box-shadow: 0 12px 48px rgba(0,0,0,0.5); z-index: 500; overflow: hidden; transform: scale(0.92) translateY(16px); opacity: 0; pointer-events: none; transition: transform 0.22s ease, opacity 0.22s ease; }
+  #chatPanel.open { transform: scale(1) translateY(0); opacity: 1; pointer-events: all; }
+
+  .chat-header { padding: 14px 16px; background: var(--surface2); border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 10px; }
+  .chat-header-avatar { width: 30px; height: 30px; border-radius: 50%; background: var(--accent); display: flex; align-items: center; justify-content: center; font-size: 1rem; flex-shrink: 0; }
+  .chat-header-text { flex: 1; }
+  .chat-header-text strong { font-size: 0.85rem; display: block; }
+  .chat-header-text span { font-size: 0.7rem; color: var(--up); }
+  .chat-header-close { background: none; border: none; color: var(--muted); font-size: 1.1rem; cursor: pointer; padding: 2px 6px; border-radius: 4px; }
+  .chat-header-close:hover { color: var(--text); background: var(--border); }
+
+  #chatMessages { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 10px; min-height: 200px; max-height: 360px; scroll-behavior: smooth; }
+  #chatMessages::-webkit-scrollbar { width: 4px; }
+  #chatMessages::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+
+  .msg { max-width: 88%; padding: 9px 13px; border-radius: 12px; font-size: 0.82rem; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
+  .msg.user { align-self: flex-end; background: var(--accent); color: #fff; border-bottom-right-radius: 3px; }
+  .msg.bot { align-self: flex-start; background: var(--surface2); color: var(--text); border-bottom-left-radius: 3px; }
+  .msg.bot.typing { color: var(--muted); font-style: italic; }
+  .msg.error { background: rgba(255,107,107,0.15); color: var(--down); align-self: flex-start; }
+
+  .suggested-questions { padding: 0 14px 10px; display: flex; flex-wrap: wrap; gap: 6px; }
+  .sq-chip { background: var(--surface2); border: 1px solid var(--border); color: var(--muted); font-size: 0.72rem; padding: 4px 10px; border-radius: 20px; cursor: pointer; transition: border-color 0.15s, color 0.15s; }
+  .sq-chip:hover { border-color: var(--accent); color: var(--accent); }
+
+  #apiKeySetup { padding: 16px; border-top: 1px solid var(--border); background: var(--surface2); }
+  #apiKeySetup p { font-size: 0.75rem; color: var(--muted); margin-bottom: 8px; }
+  #apiKeySetup a { color: var(--accent); text-decoration: none; }
+  .api-key-row { display: flex; gap: 6px; }
+  #apiKeyInput { flex: 1; background: var(--surface); border: 1px solid var(--border); color: var(--text); padding: 7px 10px; border-radius: 8px; font-size: 0.8rem; font-family: monospace; }
+  #apiKeyInput:focus { outline: none; border-color: var(--accent); }
+  #apiKeySave { background: var(--accent); border: none; color: #fff; padding: 7px 14px; border-radius: 8px; font-size: 0.8rem; cursor: pointer; }
+
+  .chat-input-row { display: flex; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--border); }
+  #chatInput { flex: 1; background: var(--surface2); border: 1px solid var(--border); color: var(--text); padding: 8px 12px; border-radius: 10px; font-size: 0.82rem; resize: none; font-family: inherit; line-height: 1.4; max-height: 80px; overflow-y: auto; }
+  #chatInput:focus { outline: none; border-color: var(--accent); }
+  #chatInput::placeholder { color: var(--muted); }
+  #chatSend { background: var(--accent); border: none; color: #fff; width: 36px; height: 36px; border-radius: 10px; cursor: pointer; font-size: 1rem; display: flex; align-items: center; justify-content: center; flex-shrink: 0; align-self: flex-end; transition: opacity 0.15s; }
+  #chatSend:disabled { opacity: 0.4; cursor: not-allowed; }
+  #chatSend:not(:disabled):hover { opacity: 0.88; }
+
+  footer { text-align: center; padding: 20px; font-size: 0.72rem; color: var(--muted); border-top: 1px solid var(--border); margin-top: 8px; }
+</style>
+</head>
+<body>
+
+<div class="drop-overlay" id="dropOverlay"><span>📂</span>Drop your Excel or CSV file here</div>
+
+<header>
+  <div class="header-left">
+    <h1>📈 Sales <span>Forecasting</span> Dashboard</h1>
+    <p>Monthly revenue analysis &amp; 6-month forecast · All regions</p>
+  </div>
+  <div class="header-controls">
+    <select id="regionFilter" onchange="applyFilters()"><option value="all">All Regions</option></select>
+    <select id="categoryFilter" onchange="applyFilters()"><option value="all">All Categories</option></select>
+    <button id="btn12" class="active" onclick="setWindow(12, this)">12 mo</button>
+    <button id="btn18" onclick="setWindow(18, this)">18 mo</button>
+    <button id="btn24" onclick="setWindow(24, this)">All</button>
+    <label class="upload-btn" for="fileInput">📂 Upload File</label>
+    <input type="file" id="fileInput" accept=".xlsx,.xls,.csv" style="display:none" onchange="handleFileUpload(event)">
+  </div>
+</header>
+<div id="uploadStatus" style="display:none"></div>
+
+<div class="main">
+  <div class="kpi-grid" id="kpiGrid"></div>
+
+  <div class="chart-grid">
+    <div class="card">
+      <div class="card-header">
+        <div><div class="card-title">Revenue Trend &amp; Forecast</div><div class="card-subtitle">Actual sales vs. linear regression forecast with confidence band</div></div>
+        <span class="forecast-label"><span style="width:10px;height:10px;background:var(--accent);border-radius:2px;display:inline-block;"></span> 6-mo Forecast</span>
+      </div>
+      <canvas id="forecastChart" height="260"></canvas>
+      <div class="legend" style="margin-top:14px;">
+        <span><span class="legend-dot" style="background:#00d4aa"></span>Actual Revenue</span>
+        <span><span class="legend-dash" style="background:#6c63ff"></span>Forecast</span>
+        <span><span class="legend-dot" style="background:rgba(108,99,255,0.25);border:1px dashed #6c63ff"></span>Confidence Band</span>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-header"><div><div class="card-title">Revenue by Category</div><div class="card-subtitle">Current period share</div></div></div>
+      <canvas id="donutChart" height="230"></canvas>
+      <div class="legend" id="donutLegend" style="margin-top:14px; justify-content: center;"></div>
+    </div>
+  </div>
+
+  <div class="chart-grid-3">
+    <div class="card">
+      <div class="card-header"><div><div class="card-title">Monthly Growth Rate</div><div class="card-subtitle">MoM % change</div></div></div>
+      <canvas id="growthChart" height="200"></canvas>
+    </div>
+    <div class="card">
+      <div class="card-header"><div><div class="card-title">Revenue by Region</div><div class="card-subtitle">Stacked monthly</div></div></div>
+      <canvas id="regionChart" height="200"></canvas>
+    </div>
+    <div class="card">
+      <div class="card-header"><div><div class="card-title">Quarterly Performance</div><div class="card-subtitle">vs. prior year quarter</div></div></div>
+      <canvas id="quarterChart" height="200"></canvas>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header"><div><div class="card-title">Forecast Detail — Next 6 Months</div><div class="card-subtitle">Model output with confidence intervals</div></div></div>
+    <table class="data-table" id="forecastTable"></table>
+  </div>
+</div>
+
+<footer>Portfolio project · Sales Forecasting Dashboard · Built with Chart.js · Powered by Claude AI</footer>
+
+<!-- AI Chat -->
+<button id="chatBtn" onclick="toggleChat()" title="Ask AI about your data">🤖</button>
+<div id="chatPanel">
+  <div class="chat-header">
+    <div class="chat-header-avatar">🤖</div>
+    <div class="chat-header-text"><strong>Sales AI Assistant</strong><span id="chatStatus">● Ready</span></div>
+    <button class="chat-header-close" onclick="toggleChat()">✕</button>
+  </div>
+  <div id="chatMessages"></div>
+  <div class="suggested-questions" id="suggestions"></div>
+  <div id="apiKeySetup">
+    <p>Enter your <a href="https://console.anthropic.com/settings/keys" target="_blank">Anthropic API key</a> to enable AI chat.</p>
+    <div class="api-key-row">
+      <input type="password" id="apiKeyInput" placeholder="sk-ant-..." />
+      <button id="apiKeySave" onclick="saveApiKey()">Save</button>
+    </div>
+  </div>
+  <div class="chat-input-row">
+    <textarea id="chatInput" rows="1" placeholder="Save your API key to chat…" disabled
+      onkeydown="handleKey(event)" oninput="autoResize(this)"></textarea>
+    <button id="chatSend" onclick="sendMessage()" disabled>➤</button>
+  </div>
+</div>
+
+<script>
+/* ─── CONSTANTS ─── */
+const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+const PALETTE = ["#6c63ff","#00d4aa","#ffd166","#ff6b6b","#a78bfa","#34d399","#f472b6","#60a5fa"];
+
+function seed(s){ let x=Math.sin(s)*10000; return x-Math.floor(x); }
+
+/* ─── SAMPLE DATA ─── */
+function generateData() {
+  const regions = ["North","South","East","West"];
+  const categories = ["Electronics","Apparel","Furniture","Software"];
+  const rows = [];
+  let n = 0;
+  for (let m = 0; m < 24; m++) {
+    const mo = m % 12, yr = 2024 + Math.floor(m / 12);
+    for (const reg of regions) {
+      for (const cat of categories) {
+        const base = {Electronics:85000,Apparel:42000,Furniture:55000,Software:70000}[cat];
+        const rm = {North:1.1,South:0.95,East:1.05,West:1.0}[reg];
+        const trend = 1 + m * 0.012;
+        const seasonal = 1 + 0.18*Math.sin((mo/12)*2*Math.PI-1.2) + (mo===11?0.25:0);
+        const noise = 0.85 + seed(n++ * 3.14159) * 0.3;
+        rows.push({month:m, label:`${MONTHS[mo]} ${yr}`, year:yr, mo, region:reg, category:cat,
+          revenue: Math.round(base*rm*trend*seasonal*noise)});
+      }
+    }
+  }
+  return rows;
+}
+
+let RAW = generateData();
+
+/* ─── HELPERS ─── */
+function getRegions(data) { return [...new Set(data.map(r=>r.region))].sort(); }
+function getCategories(data) { return [...new Set(data.map(r=>r.category))].sort(); }
+function getTotalMonths(data) { return Math.max(...data.map(r=>r.month))+1; }
+
+/* ─── FILTER STATE ─── */
+let filterRegion = "all", filterCategory = "all", windowMonths = 12;
+
+function updateFilterDropdowns(data) {
+  const rSel = document.getElementById("regionFilter");
+  const cSel = document.getElementById("categoryFilter");
+  rSel.innerHTML = `<option value="all">All Regions</option>` + getRegions(data).map(r=>`<option value="${r}">${r}</option>`).join("");
+  cSel.innerHTML = `<option value="all">All Categories</option>` + getCategories(data).map(c=>`<option value="${c}">${c}</option>`).join("");
+  filterRegion = "all"; filterCategory = "all";
+}
+updateFilterDropdowns(RAW);
+
+function applyFilters() {
+  filterRegion = document.getElementById("regionFilter").value;
+  filterCategory = document.getElementById("categoryFilter").value;
+  refreshAll();
+}
+function setWindow(w, btn) {
+  windowMonths = w;
+  document.querySelectorAll(".header-controls button").forEach(b=>b.classList.remove("active"));
+  btn.classList.add("active");
+  refreshAll();
+}
+
+function filtered(months) {
+  const cap = Math.min(months, getTotalMonths(RAW));
+  return RAW.filter(r =>
+    (filterRegion==="all" || r.region===filterRegion) &&
+    (filterCategory==="all" || r.category===filterCategory) &&
+    r.month < cap
+  );
+}
+
+function groupByMonth(data, months) {
+  const totals = Array(months).fill(0);
+  const labels = [];
+  for (let m=0; m<months; m++) {
+    data.filter(r=>r.month===m).forEach(r=>totals[m]+=r.revenue);
+    labels.push(data.find(r=>r.month===m)?.label || "");
+  }
+  return {totals, labels};
+}
+
+/* ─── FORECAST ─── */
+function linearForecast(values, futurePeriods=6) {
+  const n = values.length;
+  const xs = values.map((_,i)=>i), ys = values;
+  const mx = xs.reduce((a,b)=>a+b)/n, my = ys.reduce((a,b)=>a+b)/n;
+  const slope = xs.reduce((s,x,i)=>s+(x-mx)*(ys[i]-my),0) / xs.reduce((s,x)=>s+(x-mx)**2,0);
+  const intercept = my - slope*mx;
+  const predict = x => intercept + slope*x;
+  const residuals = ys.map((y,i)=>y-predict(i));
+  const rmse = Math.sqrt(residuals.reduce((s,r)=>s+r*r,0)/n);
+  return Array.from({length:futurePeriods},(_,i)=>{
+    const x=n+i, val=predict(x);
+    const ci = rmse*1.65*Math.sqrt(1+1/n+(x-mx)**2/xs.reduce((s,xi)=>s+(xi-mx)**2,0));
+    return {value:Math.round(val), low:Math.round(val-ci), high:Math.round(val+ci)};
+  });
+}
+
+/* ─── CHARTS ─── */
+let charts = {};
+function destroyChart(id) { if(charts[id]){charts[id].destroy();delete charts[id];} }
+function fmt(n) { return "$"+(n>=1e6?(n/1e6).toFixed(2)+"M":(n/1000).toFixed(0)+"K"); }
+function fmtFull(n) { return "$"+n.toLocaleString(); }
+
+function renderKPIs(data, allMonths) {
+  const total = data.reduce((s,r)=>s+r.revenue,0);
+  const byMonth = groupByMonth(data, allMonths);
+  const last = byMonth.totals[allMonths-1]||0, prev = byMonth.totals[allMonths-2]||1;
+  const mom = ((last-prev)/prev*100).toFixed(1);
+  const nextMonth = linearForecast(byMonth.totals.filter(v=>v>0))[0]?.value||0;
+  const avgMonthly = total/allMonths;
+  const thisHalf = byMonth.totals.slice(-6).reduce((s,v)=>s+v,0);
+  const prevHalf = byMonth.totals.slice(-12,-6).reduce((s,v)=>s+v,0)||1;
+  const yoy = ((thisHalf-prevHalf)/prevHalf*100).toFixed(1);
+  const kpis = [
+    {label:"Total Revenue",value:fmt(total),change:`+${yoy}% vs prior 6mo`,up:true,icon:"💰",color:"#6c63ff"},
+    {label:"Last Month",value:fmt(last),change:`${mom>0?"+":""}${mom}% MoM`,up:mom>0,icon:"📅",color:"#00d4aa"},
+    {label:"Next Month Forecast",value:fmt(nextMonth),change:`${((nextMonth-last)/last*100).toFixed(1)}% projected`,up:nextMonth>last,icon:"🔮",color:"#ffd166"},
+    {label:"Avg Monthly Revenue",value:fmt(avgMonthly),change:`across ${allMonths} months`,up:true,icon:"📊",color:"#ff6b6b"},
+  ];
+  document.getElementById("kpiGrid").innerHTML = kpis.map(k=>`
+    <div class="kpi-card" style="--card-color:${k.color}">
+      <div class="kpi-icon">${k.icon}</div>
+      <div class="kpi-label">${k.label}</div>
+      <div class="kpi-value">${k.value}</div>
+      <div class="kpi-change ${k.up?'up':'down'}">${k.up?"▲":"▼"} ${k.change}</div>
+    </div>`).join("");
+}
+
+function renderForecastChart(data, allMonths) {
+  destroyChart("forecastChart");
+  const {totals, labels} = groupByMonth(data, allMonths);
+  const future = linearForecast(totals.filter(v=>v>0));
+  const lastRow = RAW.find(r=>r.month===allMonths-1);
+  let mo = lastRow?.mo??11, yr = lastRow?.year??2025;
+  const futureLabels = Array.from({length:6},()=>{ mo=(mo+1)%12; if(mo===0)yr++; return `${MONTHS[mo]} ${yr}`; });
+  const allLabels = [...labels,...futureLabels];
+  const ctx = document.getElementById("forecastChart").getContext("2d");
+  charts.forecastChart = new Chart(ctx, {
+    type:"line",
+    data:{labels:allLabels,datasets:[
+      {label:"Actual Revenue",data:[...totals,...Array(6).fill(null)],borderColor:"#00d4aa",backgroundColor:"rgba(0,212,170,0.08)",borderWidth:2.5,pointRadius:4,pointBackgroundColor:"#00d4aa",fill:true,tension:0.35,spanGaps:false},
+      {label:"Forecast",data:[...Array(allMonths).fill(null),...future.map(f=>f.value)],borderColor:"#6c63ff",backgroundColor:"transparent",borderWidth:2.5,borderDash:[6,4],pointRadius:5,pointBackgroundColor:"#6c63ff",fill:false,tension:0.35,spanGaps:false},
+      {label:"Upper Band",data:[...Array(allMonths).fill(null),...future.map(f=>f.high)],borderColor:"rgba(108,99,255,0.2)",backgroundColor:"rgba(108,99,255,0.1)",borderWidth:1,pointRadius:0,fill:"+1",tension:0.35,spanGaps:false},
+      {label:"Lower Band",data:[...Array(allMonths).fill(null),...future.map(f=>f.low)],borderColor:"rgba(108,99,255,0.2)",backgroundColor:"rgba(108,99,255,0.1)",borderWidth:1,pointRadius:0,fill:false,tension:0.35,spanGaps:false},
+    ]},
+    options:{responsive:true,interaction:{mode:"index",intersect:false},plugins:{legend:{display:false},tooltip:{backgroundColor:"#1a1d27",borderColor:"#2e3252",borderWidth:1,callbacks:{label:c=>c.raw===null?null:` ${c.dataset.label}: ${fmtFull(c.raw)}`}}},scales:{x:{ticks:{color:"#8b90b8",font:{size:11},maxRotation:45},grid:{color:"rgba(46,50,82,0.5)"}},y:{ticks:{color:"#8b90b8",font:{size:11},callback:v=>"$"+(v/1000).toFixed(0)+"K"},grid:{color:"rgba(46,50,82,0.5)"}}}}
+  });
+}
+
+function renderDonut(data, allMonths) {
+  destroyChart("donutChart");
+  const cats = getCategories(data);
+  const recent = data.filter(r=>r.month>=allMonths-3);
+  const totals = cats.map(cat=>recent.filter(r=>r.category===cat).reduce((s,r)=>s+r.revenue,0));
+  const colors = cats.map((_,i)=>PALETTE[i%PALETTE.length]);
+  document.getElementById("donutLegend").innerHTML = cats.map((c,i)=>`<span><span class="legend-dot" style="background:${colors[i]}"></span>${c}</span>`).join("");
+  const ctx = document.getElementById("donutChart").getContext("2d");
+  charts.donutChart = new Chart(ctx, {
+    type:"doughnut",
+    data:{labels:cats,datasets:[{data:totals,backgroundColor:colors,borderColor:"#1a1d27",borderWidth:3,hoverOffset:8}]},
+    options:{responsive:true,cutout:"68%",plugins:{legend:{display:false},tooltip:{backgroundColor:"#1a1d27",borderColor:"#2e3252",borderWidth:1,callbacks:{label:c=>` ${c.label}: ${fmt(c.raw)} (${(c.raw/totals.reduce((a,b)=>a+b)*100).toFixed(1)}%)`}}}}
+  });
+}
+
+function renderGrowth(data, allMonths) {
+  destroyChart("growthChart");
+  const {totals,labels} = groupByMonth(data, allMonths);
+  const growth = totals.map((v,i)=>i===0?0:parseFloat(((v-totals[i-1])/totals[i-1]*100).toFixed(1)));
+  const ctx = document.getElementById("growthChart").getContext("2d");
+  charts.growthChart = new Chart(ctx, {
+    type:"bar",
+    data:{labels,datasets:[{label:"MoM Growth %",data:growth,backgroundColor:growth.map(v=>v>=0?"rgba(0,212,170,0.7)":"rgba(255,107,107,0.7)"),borderRadius:4}]},
+    options:{responsive:true,plugins:{legend:{display:false},tooltip:{backgroundColor:"#1a1d27",borderColor:"#2e3252",borderWidth:1,callbacks:{label:c=>` ${c.raw>0?"+":""}${c.raw}%`}}},scales:{x:{ticks:{color:"#8b90b8",font:{size:10},maxRotation:45},grid:{display:false}},y:{ticks:{color:"#8b90b8",font:{size:10},callback:v=>v+"%"},grid:{color:"rgba(46,50,82,0.4)"}}}}
+  });
+}
+
+function renderRegion(allMonths) {
+  destroyChart("regionChart");
+  const regions = getRegions(RAW);
+  const labels = [], monthNums = [];
+  for(let m=0;m<allMonths;m++){const row=RAW.find(r=>r.month===m);if(row){labels.push(row.label);monthNums.push(m);}}
+  const datasets = regions.map((reg,i)=>({
+    label:reg,
+    data:monthNums.map(m=>RAW.filter(r=>r.month===m&&r.region===reg&&(filterCategory==="all"||r.category===filterCategory)).reduce((s,r)=>s+r.revenue,0)),
+    backgroundColor:PALETTE[i%PALETTE.length], stack:"s", borderRadius:2,
+  }));
+  const ctx = document.getElementById("regionChart").getContext("2d");
+  charts.regionChart = new Chart(ctx, {
+    type:"bar", data:{labels,datasets},
+    options:{responsive:true,plugins:{legend:{labels:{color:"#8b90b8",font:{size:10},boxWidth:10}},tooltip:{backgroundColor:"#1a1d27",borderColor:"#2e3252",borderWidth:1,callbacks:{label:c=>` ${c.dataset.label}: ${fmt(c.raw)}`}}},scales:{x:{stacked:true,ticks:{color:"#8b90b8",font:{size:9},maxRotation:45},grid:{display:false}},y:{stacked:true,ticks:{color:"#8b90b8",font:{size:10},callback:v=>"$"+(v/1000).toFixed(0)+"K"},grid:{color:"rgba(46,50,82,0.4)"}}}}
+  });
+}
+
+function renderQuarterly(data) {
+  destroyChart("quarterChart");
+  const qMap = {};
+  for(const r of data){const q=Math.floor(r.mo/3)+1;const key=`Q${q} ${r.year}`;qMap[key]=(qMap[key]||0)+r.revenue;}
+  const sorted = Object.entries(qMap).sort((a,b)=>{const[qa,ya]=a[0].split(" ");const[qb,yb]=b[0].split(" ");return(+ya-+yb)||(qa.localeCompare(qb));});
+  const years = [...new Set(sorted.map(([k])=>k.split(" ")[1]))];
+  const qColors = ["rgba(108,99,255,0.7)","rgba(0,212,170,0.7)","rgba(255,209,102,0.7)","rgba(255,107,107,0.7)"];
+  const datasets = years.map((yr,i)=>({label:yr,data:sorted.map(([k,v])=>k.endsWith(yr)?v:null),backgroundColor:qColors[i%qColors.length],borderRadius:4}));
+  const ctx = document.getElementById("quarterChart").getContext("2d");
+  charts.quarterChart = new Chart(ctx, {
+    type:"bar", data:{labels:sorted.map(([k])=>k),datasets},
+    options:{responsive:true,plugins:{legend:{labels:{color:"#8b90b8",font:{size:10},boxWidth:10}},tooltip:{backgroundColor:"#1a1d27",borderColor:"#2e3252",borderWidth:1,callbacks:{label:c=>c.raw?` ${c.dataset.label}: ${fmt(c.raw)}`:null}}},scales:{x:{ticks:{color:"#8b90b8",font:{size:9}},grid:{display:false}},y:{ticks:{color:"#8b90b8",font:{size:10},callback:v=>"$"+(v/1000).toFixed(0)+"K"},grid:{color:"rgba(46,50,82,0.4)"}}}}
+  });
+}
+
+function renderTable(data, allMonths) {
+  const {totals} = groupByMonth(data, allMonths);
+  const validTotals = totals.filter(v=>v>0);
+  const future = linearForecast(validTotals, 6);
+  const lastRow = RAW.find(r=>r.month===allMonths-1);
+  let mo = lastRow?.mo??11, yr = lastRow?.year??2025;
+  const rows = future.map((f,i)=>{
+    mo=(mo+1)%12; if(mo===0)yr++;
+    const lastVal = validTotals[validTotals.length-1];
+    const change = ((f.value-lastVal)/lastVal*100).toFixed(1);
+    const pct = Math.min(Math.round((f.value/(f.high*1.1))*100),100);
+    const col = i<2?"#00d4aa":i<4?"#ffd166":"#ff6b6b";
+    return `<tr>
+      <td><strong>${MONTHS[mo]} ${yr}</strong></td>
+      <td>${fmtFull(f.value)}</td>
+      <td>${fmtFull(f.low)} – ${fmtFull(f.high)}</td>
+      <td>${fmtFull(f.high-f.low)}</td>
+      <td><span class="badge ${change>0?'badge-up':'badge-down'}">${change>0?'+':''}${change}%</span></td>
+      <td><div class="bar-mini"><div class="bar-mini-track"><div class="bar-mini-fill" style="width:${pct}%;background:${col}"></div></div><span style="font-size:0.7rem;color:var(--muted)">${pct}%</span></div></td>
+    </tr>`;
+  });
+  document.getElementById("forecastTable").innerHTML = `<thead><tr><th>Month</th><th>Forecast</th><th>95% CI</th><th>Uncertainty Range</th><th>vs Last Actual</th><th>Confidence</th></tr></thead><tbody>${rows.join("")}</tbody>`;
+}
+
+function refreshAll() {
+  const months = Math.min(windowMonths, getTotalMonths(RAW));
+  const data = filtered(months);
+  renderKPIs(data, months);
+  renderForecastChart(data, months);
+  renderDonut(data, months);
+  renderGrowth(data, months);
+  renderRegion(months);
+  renderQuarterly(data);
+  renderTable(data, months);
+}
+
+/* ─── FILE UPLOAD ─── */
+function handleFileUpload(e) { const f=e.target.files[0]; if(f)parseFile(f); e.target.value=""; }
+function parseFile(file) {
+  const reader = new FileReader();
+  reader.onload = e => {
+    try {
+      const wb = XLSX.read(e.target.result,{type:"array"});
+      const ws = wb.Sheets[wb.SheetNames[0]];
+      const json = XLSX.utils.sheet_to_json(ws,{defval:""});
+      if(!json.length){showUploadError("File is empty.");return;}
+      processUploadedData(json, file.name);
+    } catch(err) { showUploadError("Could not read file: "+err.message); }
+  };
+  reader.readAsArrayBuffer(file);
+}
+function processUploadedData(rows, filename) {
+  const keys = Object.keys(rows[0]);
+  const find = names => keys.find(k=>names.includes(k.toLowerCase().trim()));
+  const monthCol = find(["month","date","period","mo"]);
+  const regionCol = find(["region","area","territory","location","zone"]);
+  const categoryCol = find(["category","cat","product","segment","type"]);
+  const revenueCol = find(["revenue","sales","amount","value","total","rev","net_sales"]);
+  if(!monthCol){showUploadError(`No Month column found. Columns: ${keys.join(", ")}`);return;}
+  if(!revenueCol){showUploadError(`No Revenue column found. Columns: ${keys.join(", ")}`);return;}
+  const MM = {jan:0,feb:1,mar:2,apr:3,may:4,jun:5,jul:6,aug:7,sep:8,oct:9,nov:10,dec:11};
+  const monthIndex = {}; let idx = 0;
+  const parsed = [];
+  for(const row of rows) {
+    const monthRaw = String(row[monthCol]||"").trim();
+    const revenue = parseFloat(String(row[revenueCol]).replace(/[$,\s]/g,""))||0;
+    const region = regionCol?String(row[regionCol]||"Unknown").trim():"All";
+    const category = categoryCol?String(row[categoryCol]||"All").trim():"All";
+    if(!monthRaw||!revenue)continue;
+    let mo=-1, yr=2024;
+    const parts = monthRaw.split(/[\s\-\/,]+/);
+    for(const p of parts){
+      const lower=p.toLowerCase().substring(0,3);
+      if(MM[lower]!==undefined)mo=MM[lower];
+      const num=parseInt(p);
+      if(num>1900&&num<2200)yr=num;
+      else if(num>=1&&num<=12&&mo===-1)mo=num-1;
+    }
+    if(mo===-1&&!isNaN(Number(monthRaw))){const d=XLSX.SSF.parse_date_code(Number(monthRaw));if(d){mo=d.m-1;yr=d.y;}}
+    if(mo===-1)mo=0;
+    const key=`${yr}-${String(mo).padStart(2,"0")}`;
+    if(monthIndex[key]===undefined)monthIndex[key]=idx++;
+    parsed.push({month:monthIndex[key],label:`${MONTHS[mo]} ${yr}`,year:yr,mo,region,category,revenue});
+  }
+  if(!parsed.length){showUploadError("No valid rows found.");return;}
+  RAW = parsed;
+  windowMonths = Math.min(getTotalMonths(parsed),24);
+  document.querySelectorAll(".header-controls button").forEach(b=>b.classList.remove("active"));
+  document.getElementById(windowMonths<=12?"btn12":windowMonths<=18?"btn18":"btn24")?.classList.add("active");
+  updateFilterDropdowns(parsed);
+  showUploadSuccess(filename, parsed.length, getTotalMonths(parsed));
+  chatHistory = [];
+  if(chatOpen)initChat();
+  refreshAll();
+}
+function showUploadSuccess(f,rows,months){const el=document.getElementById("uploadStatus");el.className="success";el.style.display="flex";el.innerHTML=`✅ <strong>${f}</strong> loaded — ${rows.toLocaleString()} rows · ${months} months <span class="status-close" onclick="dismissStatus()">✕</span>`;}
+function showUploadError(msg){const el=document.getElementById("uploadStatus");el.className="error";el.style.display="flex";el.innerHTML=`❌ ${msg} <span class="status-close" onclick="dismissStatus()">✕</span>`;}
+function dismissStatus(){document.getElementById("uploadStatus").style.display="none";}
+
+document.addEventListener("dragenter",e=>{if(e.dataTransfer.types.includes("Files"))document.getElementById("dropOverlay").classList.add("active");});
+document.addEventListener("dragleave",e=>{if(!e.relatedTarget||e.relatedTarget===document.documentElement)document.getElementById("dropOverlay").classList.remove("active");});
+document.addEventListener("dragover",e=>e.preventDefault());
+document.addEventListener("drop",e=>{e.preventDefault();document.getElementById("dropOverlay").classList.remove("active");const f=e.dataTransfer.files[0];if(f&&/\.(xlsx|xls|csv)$/i.test(f.name))parseFile(f);else if(f)showUploadError("Please drop an .xlsx, .xls, or .csv file.");});
+
+/* ─── AI CHAT ─── */
+let chatOpen=false, apiKey="", chatHistory=[], isThinking=false;
+
+const SUGGESTED=["What's the overall revenue trend?","Which region is performing best?","Any seasonal patterns?","What's driving growth?","Forecast next quarter"];
+
+function toggleChat(){chatOpen=!chatOpen;document.getElementById("chatPanel").classList.toggle("open",chatOpen);if(chatOpen&&chatHistory.length===0)initChat();}
+function initChat(){const msgs=document.getElementById("chatMessages");msgs.innerHTML="";addBotMessage("Hi! I'm your Sales AI Assistant 👋\n\nAsk me anything about your data:\n• Which region is trending down?\n• What drove the October spike?\n• Summarize this quarter vs last\n\nWhat would you like to know?");renderSuggestions();}
+function renderSuggestions(){document.getElementById("suggestions").innerHTML=SUGGESTED.map(q=>`<span class="sq-chip" onclick="askSuggested(this,'${q}')">${q}</span>`).join("");}
+function askSuggested(el,q){el.remove();document.getElementById("chatInput").value=q;sendMessage();}
+
+function saveApiKey(){
+  const val=document.getElementById("apiKeyInput").value.trim();
+  if(!val.startsWith("sk-ant-")){document.getElementById("apiKeyInput").style.borderColor="var(--down)";setTimeout(()=>document.getElementById("apiKeyInput").style.borderColor="",1500);return;}
+  apiKey=val;
+  document.getElementById("apiKeySetup").style.display="none";
+  document.getElementById("chatSend").disabled=false;
+  document.getElementById("chatInput").disabled=false;
+  document.getElementById("chatInput").placeholder="Ask about your data…";
+  addBotMessage("API key saved! Ask me anything about your data.");
+}
+
+function buildDataContext(){
+  const total=getTotalMonths(RAW);
+  const firstLabel=RAW.find(r=>r.month===0)?.label||"";
+  const lastLabel=RAW.find(r=>r.month===total-1)?.label||"";
+  const monthly=[];
+  for(let m=0;m<total;m++){const rows=RAW.filter(r=>r.month===m);if(rows.length)monthly.push({label:rows[0].label,total:rows.reduce((s,r)=>s+r.revenue,0)});}
+  const regTotals=getRegions(RAW).map(reg=>({region:reg,total:RAW.filter(r=>r.region===reg).reduce((s,r)=>s+r.revenue,0)})).sort((a,b)=>b.total-a.total);
+  const catTotals=getCategories(RAW).map(cat=>({category:cat,total:RAW.filter(r=>r.category===cat).reduce((s,r)=>s+r.revenue,0)})).sort((a,b)=>b.total-a.total);
+  const recentGrowth=monthly.slice(-4).map((m,i,arr)=>i===0?null:`${m.label}: ${((m.total-arr[i-1].total)/arr[i-1].total*100).toFixed(1)}%`).filter(Boolean).join(", ");
+  const forecast=linearForecast(monthly.map(m=>m.total),3);
+  let mo=RAW.find(r=>r.month===total-1)?.mo??11, yr=RAW.find(r=>r.month===total-1)?.year??2025;
+  const forecastStr=forecast.map(f=>{mo=(mo+1)%12;if(mo===0)yr++;return `${MONTHS[mo]} ${yr}: $${(f.value/1000).toFixed(0)}K`;}).join(", ");
+  return `DATE RANGE: ${firstLabel} – ${lastLabel} (${total} months)
+TOTAL REVENUE: $${(RAW.reduce((s,r)=>s+r.revenue,0)/1e6).toFixed(2)}M
+AVG MONTHLY: $${(monthly.reduce((s,m)=>s+m.total,0)/monthly.length/1000).toFixed(0)}K
+MONTHLY (recent 6):\n${monthly.slice(-6).map(m=>`  ${m.label}: $${(m.total/1000).toFixed(0)}K`).join("\n")}
+REVENUE BY REGION:\n${regTotals.map(r=>`  ${r.region}: $${(r.total/1e6).toFixed(2)}M`).join("\n")}
+REVENUE BY CATEGORY:\n${catTotals.map(c=>`  ${c.category}: $${(c.total/1e6).toFixed(2)}M`).join("\n")}
+RECENT MOM GROWTH: ${recentGrowth}
+3-MONTH FORECAST: ${forecastStr}`;
+}
+
+function addBotMessage(text,typing=false){const msgs=document.getElementById("chatMessages");const div=document.createElement("div");div.className="msg bot"+(typing?" typing":"");div.textContent=text;msgs.appendChild(div);msgs.scrollTop=msgs.scrollHeight;return div;}
+function addUserMessage(text){const msgs=document.getElementById("chatMessages");const div=document.createElement("div");div.className="msg user";div.textContent=text;msgs.appendChild(div);msgs.scrollTop=msgs.scrollHeight;}
+function addErrorMessage(text){const msgs=document.getElementById("chatMessages");const div=document.createElement("div");div.className="msg error";div.textContent="⚠ "+text;msgs.appendChild(div);msgs.scrollTop=msgs.scrollHeight;}
+
+async function sendMessage(){
+  if(isThinking||!apiKey)return;
+  const input=document.getElementById("chatInput");
+  const userText=input.value.trim();
+  if(!userText)return;
+  input.value=""; autoResize(input);
+  addUserMessage(userText);
+  document.getElementById("suggestions").innerHTML="";
+  chatHistory.push({role:"user",content:userText});
+  const typingDiv=addBotMessage("Thinking…",true);
+  isThinking=true;
+  document.getElementById("chatSend").disabled=true;
+  document.getElementById("chatStatus").textContent="● Thinking…";
+  try {
+    const systemPrompt=`You are a sales data analyst assistant embedded in an interactive sales forecasting dashboard.
+Be concise, data-driven, and conversational. Use bullet points for lists.
+Give actionable insights — explain what the data means, not just what it shows.
+
+Current dashboard data:
+${buildDataContext()}`;
+    const res=await fetch("/api/chat",{
+      method:"POST",
+      headers:{"Content-Type":"application/json","x-api-key":apiKey},
+      body:JSON.stringify({model:"claude-haiku-4-5-20251001",max_tokens:600,system:systemPrompt,messages:chatHistory}),
+    });
+    if(!res.ok){
+      const err=await res.json().catch(()=>({error:{message:res.statusText}}));
+      if(res.status===401)throw new Error("Invalid API key. Check your key at console.anthropic.com");
+      if(res.status===429)throw new Error("Rate limit hit. Wait a moment and try again.");
+      throw new Error(err?.error?.message||res.statusText);
+    }
+    const data=await res.json();
+    const reply=data.content?.[0]?.text||"No response.";
+    chatHistory.push({role:"assistant",content:reply});
+    typingDiv.className="msg bot"; typingDiv.textContent=reply;
+    document.getElementById("chatMessages").scrollTop=9999;
+  } catch(e) {
+    typingDiv.remove(); addErrorMessage(e.message); chatHistory.pop();
+  } finally {
+    isThinking=false; document.getElementById("chatSend").disabled=false;
+    document.getElementById("chatStatus").textContent="● Ready";
+  }
+}
+
+function handleKey(e){if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();sendMessage();}}
+function autoResize(el){el.style.height="auto";el.style.height=Math.min(el.scrollHeight,80)+"px";}
+
+refreshAll();
+</script>
+</body>
+</html>
